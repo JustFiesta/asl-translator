@@ -7,43 +7,70 @@ DATA_PATH = Path("data/raw/sign_mnist_train.csv")
 MODEL_PATH = Path("artifacts/svc_model.pkl")
 
 
-def _train(dataset: Path, output: Path, classifier: str) -> None:
+def _resolve_steps(model: Path, preprocess: str | None) -> list[str]:
+    from src.vision.preprocess import load_steps, parse_steps
+
+    # An explicit flag wins; otherwise replay what the model was trained with.
+    return parse_steps(preprocess) if preprocess is not None else load_steps(model)
+
+
+def _load_split(dataset: Path, part: str, steps: list[str]):
     from src.data.extract import build_feature_matrix
     from src.data.ingest import CsvDataset
     from src.data.split import stratified_split
-    from src.model.train import train_and_save
+    from src.vision.preprocess import apply_to_vectors, build_pipeline
 
-    print(f"Loading dataset: {dataset}")
     X, y = build_feature_matrix(CsvDataset(dataset))
-    X_train, _, _, y_train, _, _ = stratified_split(X, y)
+    X_train, _, X_test, y_train, _, y_test = stratified_split(X, y)
+    X_part, y_part = (X_train, y_train) if part == "train" else (X_test, y_test)
+    if steps:
+        X_part = apply_to_vectors(X_part, build_pipeline(steps))
+    return X_part, y_part
+
+
+def _train(
+    dataset: Path, output: Path, classifier: str, preprocess: str | None
+) -> None:
+    from src.model.train import train_and_save
+    from src.vision.preprocess import parse_steps, save_steps
+
+    steps = parse_steps(preprocess)
+    print(f"Loading dataset: {dataset}  (preprocess: {steps or 'none'})")
+    X_train, y_train = _load_split(dataset, "train", steps)
     print(f"Training on {len(X_train)} samples…")
     train_and_save(X_train, y_train, output, classifier)
+    save_steps(output, steps)
 
 
-def _eval(dataset: Path, model: Path) -> None:
-    from src.data.extract import build_feature_matrix
-    from src.data.ingest import CsvDataset
-    from src.data.split import stratified_split
+def _eval(dataset: Path, model: Path, preprocess: str | None) -> None:
     from src.inference.predict import load_model
     from src.model.evaluate import evaluate
 
-    X, y = build_feature_matrix(CsvDataset(dataset))
-    _, _, X_test, _, _, y_test = stratified_split(X, y)
+    X_test, y_test = _load_split(dataset, "test", _resolve_steps(model, preprocess))
     evaluate(load_model(model), X_test, y_test)
 
 
-def _infer_csv(dataset: Path, model: Path, row: int) -> None:
+def _infer_csv(dataset: Path, model: Path, row: int, preprocess: str | None) -> None:
     from src.inference.csv_source import CsvRowSource
-    from src.inference.predict import load_model, predict_sign
+    from src.inference.predict import load_model
+    from src.vision.preprocess import apply_to_vectors, build_pipeline
 
     source = CsvRowSource(dataset, row_index=row)
     clf = load_model(model)
-    label = predict_sign(clf, source)
+    vector = source.read_features()
+    steps = _resolve_steps(model, preprocess)
+    if steps:
+        vector = apply_to_vectors(vector[None], build_pipeline(steps))[0]
+    label = str(clf.predict(vector[None])[0])
     source.release()
     print(f"Row {row} — true: {source.label!r}  predicted: {label!r}")
 
 
-def _infer_camera(model: Path, camera_index: int) -> None:
+def _infer_camera(
+    model: Path,
+    camera_index: int,
+    preprocess: str | None,
+) -> None:
     import cv2
 
     from src.inference.camera import CameraSource
@@ -51,8 +78,9 @@ def _infer_camera(model: Path, camera_index: int) -> None:
     from src.inference.predict import load_model, predict_sign
 
     clf = load_model(model)
-    source = CameraSource(camera_index=camera_index)
-    print("Live camera inference — press Q to quit.")
+    steps = _resolve_steps(model, preprocess)
+    source = CameraSource(camera_index=camera_index, preprocess=steps)
+    print(f"Live camera inference (preprocess: {steps or 'none'}) — press Q to quit.")
 
     try:
         while True:
@@ -61,17 +89,13 @@ def _infer_camera(model: Path, camera_index: int) -> None:
             if frame is None:
                 break
 
-            draw_hand_overlay(frame, source.last_bbox)
-            draw_panels(frame, [("model input", source.last_crop)], f"-> {label}")
+            crop = source.last_crop
+            panels = [("model input", crop)]
 
+            draw_hand_overlay(frame, source.last_bbox)
+            draw_panels(frame, panels, footer=f"-> {label}")
             cv2.putText(
-                frame,
-                label,
-                (30, 60),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                2,
-                (0, 255, 0),
-                3,
+                frame, label, (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 3
             )
             cv2.imshow("PJM Translator — Q to quit", frame)
 
@@ -108,7 +132,8 @@ def main() -> None:
         "--source",
         choices=["csv", "camera"],
         default="csv",
-        help="Inference source: 'csv' for a single row, 'camera' for live webcam (default: csv).",
+        help="Inference source: 'csv' for a single row, 'camera' for live "
+        "webcam (default: csv).",
     )
     parser.add_argument(
         "--row",
@@ -131,17 +156,26 @@ def main() -> None:
             "or 'cnn' (requires a .keras --model path)."
         ),
     )
+    parser.add_argument(
+        "--preprocess",
+        default=None,
+        metavar="STEPS",
+        help="Comma-separated preprocessing steps: clahe, equalize, gamma, "
+        "gaussian, median (e.g. 'clahe,median'). When training, the steps are "
+        "stored next to the model and reused automatically by eval/infer; "
+        "pass '' to force none.",
+    )
     args = parser.parse_args()
 
     if args.mode == "train":
-        _train(args.dataset, args.model, args.classifier)
+        _train(args.dataset, args.model, args.classifier, args.preprocess)
     elif args.mode == "eval":
-        _eval(args.dataset, args.model)
+        _eval(args.dataset, args.model, args.preprocess)
     elif args.mode == "infer":
         if args.source == "camera":
-            _infer_camera(args.model, args.camera)
+            _infer_camera(args.model, args.camera, args.preprocess)
         else:
-            _infer_csv(args.dataset, args.model, args.row)
+            _infer_csv(args.dataset, args.model, args.row, args.preprocess)
 
 
 if __name__ == "__main__":
