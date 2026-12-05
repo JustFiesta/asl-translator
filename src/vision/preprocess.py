@@ -6,7 +6,9 @@ chained freely and reused both on live webcam crops and on dataset images.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -177,6 +179,54 @@ def build_pipeline(names: Sequence[str]) -> Step:
         return gray
 
     return pipeline
+
+
+def steps_path(model_path: Path) -> Path:
+    """Return the sidecar file that records a model's preprocessing steps.
+
+    Args:
+        model_path: Path of the model artifact.
+
+    Returns:
+        ``<model>.preprocess.json`` next to the model.
+    """
+    return model_path.with_suffix(".preprocess.json")
+
+
+def save_steps(model_path: Path, names: Sequence[str]) -> None:
+    """Store the preprocessing steps a model was trained with.
+
+    Inference must replay the exact training preprocessing; storing it next
+    to the model avoids silently mismatched feature spaces.
+
+    Args:
+        model_path: Path of the model artifact.
+        names: Step names applied during training.
+    """
+    path = steps_path(model_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(list(names)), encoding="utf-8")
+
+
+def load_steps(model_path: Path) -> list[str]:
+    """Read the preprocessing steps stored for a model.
+
+    Args:
+        model_path: Path of the model artifact.
+
+    Returns:
+        Stored step names; empty when no sidecar exists (legacy models).
+
+    Raises:
+        ValueError: If the sidecar is not a JSON list of strings.
+    """
+    path = steps_path(model_path)
+    if not path.exists():
+        return []
+    names = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ValueError(f"Malformed preprocessing sidecar: {path}")
+    return names
 
 
 def apply_to_vectors(X: np.ndarray, pipeline: Step, size: int = 28) -> np.ndarray:

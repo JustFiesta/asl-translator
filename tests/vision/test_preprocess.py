@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -11,7 +13,9 @@ from src.vision.preprocess import (
     build_pipeline,
     denoise,
     gamma_correct,
+    load_steps,
     parse_steps,
+    save_steps,
 )
 
 
@@ -102,3 +106,22 @@ def test_apply_to_vectors_keeps_range_and_shape(low_contrast_image) -> None:
 def test_apply_to_vectors_rejects_wrong_width() -> None:
     with pytest.raises(ValueError, match="784"):
         apply_to_vectors(np.zeros((2, 10)), build_pipeline([]))
+
+
+def test_steps_round_trip(tmp_path: Path) -> None:
+    model = tmp_path / "svc.pkl"
+
+    save_steps(model, ["clahe", "median"])
+
+    assert load_steps(model) == ["clahe", "median"]
+
+
+def test_load_steps_missing_sidecar_means_none(tmp_path: Path) -> None:
+    assert load_steps(tmp_path / "legacy.pkl") == []
+
+
+def test_load_steps_rejects_malformed_sidecar(tmp_path: Path) -> None:
+    (tmp_path / "m.preprocess.json").write_text('{"a": 1}')
+
+    with pytest.raises(ValueError, match="Malformed"):
+        load_steps(tmp_path / "m.pkl")
