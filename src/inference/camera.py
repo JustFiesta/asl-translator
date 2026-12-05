@@ -11,6 +11,9 @@ try:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision as mp_vision
 
+    from src.vision.preprocess import Step, build_pipeline
+    from src.vision.segment import segment
+
     _DEPS_AVAILABLE = True
 except ImportError:  # pragma: no cover
     _DEPS_AVAILABLE = False
@@ -100,36 +103,50 @@ def _landmarks_to_bbox(
 def _crop_to_feature(
     frame: np.ndarray,
     bbox: tuple[int, int, int, int],
-) -> tuple[np.ndarray, np.ndarray]:
+    pipeline: Step | None = None,
+    segmentation: str = "none",
+    points: list[tuple[float, float]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Crop and preprocess a hand region into a 784-dim feature vector.
 
-    Crops the frame to the bounding box, converts to grayscale, resizes to
-    28×28, and normalises pixel values to ``[0, 1]``.
+    Crops the frame to the bounding box, segments the hand from the
+    background, converts to grayscale, applies the preprocessing pipeline,
+    resizes to 28×28 and normalises pixel values to ``[0, 1]``.
 
     Args:
         frame: Full BGR camera frame.
         bbox: ``(x1, y1, x2, y2)`` bounding box in pixel coordinates.
+        pipeline: Grayscale preprocessing callable; ``None`` skips it.
+        segmentation: Method name from ``src.vision.segment.METHODS``.
+        points: Hand landmarks in crop pixel coordinates (for hull methods).
 
     Returns:
         A tuple of:
             - float32 array of shape ``(784,)`` with values in ``[0, 1]``
-            - uint8 array of shape ``(28, 28)`` — the raw grayscale crop
+            - uint8 array of shape ``(28, 28)`` — the final model input image
+            - uint8 array of shape ``(28, 28)`` — the segmentation mask
     """
     x1, y1, x2, y2 = bbox
     crop = frame[y1:y2, x1:x2]
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
 
     # If the bbox was clamped at a frame edge the crop may be non-square.
-    # Pad the shorter side with zeros to restore the square before resizing.
-    ch, cw = gray.shape
+    # Pad bottom/right with zeros so landmark coordinates stay valid.
+    ch, cw = crop.shape[:2]
     if ch != cw:
         side = max(ch, cw)
-        square = np.zeros((side, side), dtype=np.uint8)
-        square[:ch, :cw] = gray
-        gray = square
+        square = np.zeros((side, side, 3), dtype=np.uint8)
+        square[:ch, :cw] = crop
+        crop = square
+
+    gray, mask = segment(crop, segmentation, points)
+    if pipeline is not None:
+        gray = pipeline(gray)
 
     resized = cv2.resize(gray, (_IMG_SIZE, _IMG_SIZE), interpolation=cv2.INTER_AREA)
-    return (resized.flatten().astype(np.float32)) / 255.0, resized
+    small_mask = cv2.resize(
+        mask, (_IMG_SIZE, _IMG_SIZE), interpolation=cv2.INTER_NEAREST
+    )
+    return (resized.flatten().astype(np.float32)) / 255.0, resized, small_mask
 
 
 class CameraSource:
@@ -147,18 +164,27 @@ class CameraSource:
         camera_index: OpenCV camera device index (0 = default webcam).
         model_path: Path to the ``.task`` model file.  Downloaded automatically
             if it does not exist.
+        preprocess: Names of preprocessing steps (see
+            ``src.vision.preprocess.PREPROCESSORS``); ``None`` disables them.
+        segmentation: Background-removal method (see
+            ``src.vision.segment.METHODS``).
 
     Raises:
         RuntimeError: If ``opencv-python`` or ``mediapipe`` are not installed,
             or if the webcam cannot be opened.
+        ValueError: If a preprocessing step name is unknown.
     """
 
     def __init__(
         self,
         camera_index: int = 0,
         model_path: Path = _MODEL_PATH,
+        preprocess: list[str] | None = None,
+        segmentation: str = "none",
     ) -> None:
         _check_deps()
+        self._pipeline = build_pipeline(preprocess) if preprocess else None
+        self._segmentation = segmentation
 
         self._cap = cv2.VideoCapture(camera_index)
         if not self._cap.isOpened():
@@ -180,6 +206,7 @@ class CameraSource:
         self._last_frame: np.ndarray | None = None
         self._last_bbox: tuple[int, int, int, int] | None = None
         self._last_crop: np.ndarray | None = None
+        self._last_mask: np.ndarray | None = None
         self._last_gesture_name: str | None = None
         self._last_gesture_score: float | None = None
 
@@ -197,6 +224,11 @@ class CameraSource:
     def last_crop(self) -> np.ndarray | None:
         """28×28 grayscale array fed to the classifier, or ``None`` when no hand detected."""
         return self._last_crop
+
+    @property
+    def last_mask(self) -> np.ndarray | None:
+        """28×28 segmentation mask of the last crop, or ``None``."""
+        return self._last_mask
 
     @property
     def last_gesture_name(self) -> str | None:
@@ -240,20 +272,25 @@ class CameraSource:
             self._last_gesture_name = top_gesture.category_name
             self._last_gesture_score = float(top_gesture.score)
 
+        self._last_crop = None
+        self._last_mask = None
         if not result.hand_landmarks:
             self._last_bbox = None
-            self._last_crop = None
             return np.zeros(FEATURE_DIM, dtype=np.float32)
 
-        bbox = _landmarks_to_bbox(result.hand_landmarks[0], w, h)
+        landmarks = result.hand_landmarks[0]
+        bbox = _landmarks_to_bbox(landmarks, w, h)
         self._last_bbox = bbox
 
         if bbox is None:
-            self._last_crop = None
             return np.zeros(FEATURE_DIM, dtype=np.float32)
 
-        feature_vec, raw_crop = _crop_to_feature(frame, bbox)
-        self._last_crop = raw_crop
+        points = [(lm.x * w - bbox[0], lm.y * h - bbox[1]) for lm in landmarks]
+        feature_vec, crop, mask = _crop_to_feature(
+            frame, bbox, self._pipeline, self._segmentation, points
+        )
+        self._last_crop = crop
+        self._last_mask = mask
         return feature_vec
 
     def release(self) -> None:
