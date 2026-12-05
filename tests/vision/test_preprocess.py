@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from src.vision.preprocess import (
+    PERTURBATIONS,
     PREPROCESSORS,
     apply_clahe,
     apply_to_vectors,
@@ -15,6 +16,7 @@ from src.vision.preprocess import (
     gamma_correct,
     load_steps,
     parse_steps,
+    perturb,
     save_steps,
 )
 
@@ -125,3 +127,29 @@ def test_load_steps_rejects_malformed_sidecar(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Malformed"):
         load_steps(tmp_path / "m.pkl")
+
+
+@pytest.mark.parametrize("kind", PERTURBATIONS)
+def test_perturb_level_zero_is_identity(kind, low_contrast_image) -> None:
+    np.testing.assert_array_equal(
+        perturb(low_contrast_image, kind, 0.0), low_contrast_image
+    )
+
+
+def test_perturb_brightness_darkens(low_contrast_image) -> None:
+    assert perturb(low_contrast_image, "brightness", 0.5).mean() < (
+        low_contrast_image.mean()
+    )
+
+
+def test_perturb_noise_is_deterministic_with_rng(low_contrast_image) -> None:
+    a = perturb(low_contrast_image, "noise", 0.5, np.random.default_rng(1))
+    b = perturb(low_contrast_image, "noise", 0.5, np.random.default_rng(1))
+
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize(("kind", "level"), [("rain", 0.5), ("noise", 1.5)])
+def test_perturb_rejects_bad_arguments(kind, level, low_contrast_image) -> None:
+    with pytest.raises(ValueError):
+        perturb(low_contrast_image, kind, level)

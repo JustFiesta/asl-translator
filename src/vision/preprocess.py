@@ -15,6 +15,8 @@ import numpy as np
 
 Step = Callable[[np.ndarray], np.ndarray]
 
+PERTURBATIONS = ("brightness", "contrast", "noise", "blur")
+
 
 def _check_gray(gray: np.ndarray) -> None:
     if gray.ndim != 2:
@@ -253,3 +255,46 @@ def apply_to_vectors(X: np.ndarray, pipeline: Step, size: int = 28) -> np.ndarra
     for i, flat in enumerate(imgs):
         out[i] = pipeline(flat.reshape(size, size)).ravel() / 255.0
     return out
+
+
+def perturb(
+    gray: np.ndarray,
+    kind: str,
+    level: float,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """Degrade an image synthetically to test robustness.
+
+    Args:
+        gray: Grayscale ``uint8`` image.
+        kind: One of ``PERTURBATIONS``.
+        level: Strength in ``[0, 1]``; ``0`` returns the image unchanged.
+        rng: Random generator used for noise (deterministic when given).
+
+    Returns:
+        Degraded ``uint8`` image.
+
+    Raises:
+        ValueError: On unknown ``kind`` or ``level`` outside ``[0, 1]``.
+    """
+    _check_gray(gray)
+    if kind not in PERTURBATIONS:
+        raise ValueError(f"Unknown perturbation '{kind}'. Choose from {PERTURBATIONS}.")
+    if not 0.0 <= level <= 1.0:
+        raise ValueError(f"level must be in [0, 1], got {level}.")
+    if level == 0.0:
+        return gray.copy()
+
+    img = gray.astype(np.float32)
+    if kind == "brightness":
+        # Darkening is the realistic failure mode for webcams indoors.
+        img = img * (1.0 - 0.8 * level)
+    elif kind == "contrast":
+        img = (img - img.mean()) * (1.0 - 0.8 * level) + img.mean()
+    elif kind == "noise":
+        rng = rng or np.random.default_rng(0)
+        img = img + rng.normal(0.0, 60.0 * level, img.shape)
+    else:
+        k = 2 * round(level * 3) + 1
+        img = cv2.GaussianBlur(gray, (k, k), 0).astype(np.float32)
+    return np.clip(img, 0, 255).round().astype(np.uint8)
