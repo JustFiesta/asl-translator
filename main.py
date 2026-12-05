@@ -5,6 +5,7 @@ from pathlib import Path
 
 DATA_PATH = Path("data/raw/sign_mnist_train.csv")
 MODEL_PATH = Path("artifacts/svc_model.pkl")
+BENCH_CSV = Path("artifacts/bench.csv")
 
 
 def _resolve_steps(model: Path, preprocess: str | None) -> list[str]:
@@ -48,6 +49,23 @@ def _eval(dataset: Path, model: Path, preprocess: str | None) -> None:
 
     X_test, y_test = _load_split(dataset, "test", _resolve_steps(model, preprocess))
     evaluate(load_model(model), X_test, y_test)
+
+
+def _bench(dataset: Path, model: Path, preprocess: str | None) -> None:
+    from src.inference.predict import load_model
+    from src.vision.bench import format_table, run_benchmark, write_csv
+    from src.vision.preprocess import build_pipeline
+
+    steps = _resolve_steps(model, preprocess)
+    # Perturb clean images first, then preprocess — as a degraded live frame would.
+    X_test, y_test = _load_split(dataset, "test", [])
+    pipeline = build_pipeline(steps) if steps else None
+    print(f"Benchmark: {model}  (preprocess: {steps or 'none'})")
+    rows = run_benchmark(load_model(model), X_test, y_test, pipeline)
+    print(format_table(rows))
+    out = BENCH_CSV.with_name(f"bench_{model.stem}.csv")
+    write_csv(rows, out)
+    print(f"Saved {out}")
 
 
 def _infer_csv(dataset: Path, model: Path, row: int, preprocess: str | None) -> None:
@@ -109,12 +127,14 @@ def _infer_camera(
 def main() -> None:
     """CLI entrypoint for pjm-translator."""
     parser = argparse.ArgumentParser(
-        description="PJM sign-language classifier — train, evaluate, or infer."
+        description="PJM sign-language classifier — train, evaluate, benchmark "
+        "or infer."
     )
     parser.add_argument(
         "mode",
-        choices=["train", "eval", "infer"],
-        help="Operation mode.",
+        choices=["train", "eval", "bench", "infer"],
+        help="Operation mode. 'bench' measures accuracy under synthetic "
+        "brightness/contrast/noise/blur degradations.",
     )
     parser.add_argument(
         "--dataset",
@@ -162,7 +182,7 @@ def main() -> None:
         metavar="STEPS",
         help="Comma-separated preprocessing steps: clahe, equalize, gamma, "
         "gaussian, median (e.g. 'clahe,median'). When training, the steps are "
-        "stored next to the model and reused automatically by eval/infer; "
+        "stored next to the model and reused automatically by eval/bench/infer; "
         "pass '' to force none.",
     )
     args = parser.parse_args()
@@ -171,6 +191,8 @@ def main() -> None:
         _train(args.dataset, args.model, args.classifier, args.preprocess)
     elif args.mode == "eval":
         _eval(args.dataset, args.model, args.preprocess)
+    elif args.mode == "bench":
+        _bench(args.dataset, args.model, args.preprocess)
     elif args.mode == "infer":
         if args.source == "camera":
             _infer_camera(args.model, args.camera, args.preprocess)
