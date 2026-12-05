@@ -5,7 +5,14 @@ Real-time hand sign classifier based on the Sign Language MNIST dataset.
 The app can:
 - train a classifier (`train`)
 - evaluate a trained model (`eval`)
+- measure robustness to lighting, noise and blur (`bench`)
 - run inference from a CSV row or live webcam (`infer`)
+- clean up the hand image before classification: preprocessing (`--preprocess`)
+  and hand/background segmentation (`--segment`)
+- show what the CNN looks at with a Grad-CAM heatmap (`--debug`)
+
+A short write-up of the image-processing additions (what, why, how, where in
+the code) is in [`docs/vision-module.md`](docs/vision-module.md).
 
 **Dataset:** [Sign Language MNIST on Kaggle](https://www.kaggle.com/datasets/datamunge/sign-language-mnist/data) —
 27 455 training samples, 7 172 test samples, 24 ASL letter classes (A–Y, no J or Z),
@@ -38,9 +45,17 @@ patterns against patterns seen during training.
 1. A webcam frame is captured.
 2. **MediaPipe Gesture Recognizer** detects the hand and returns landmarks.
 3. A bounding box is computed from the landmarks and the hand region is cropped.
-4. The crop is resized to **28×28**, converted to **grayscale**, and flattened to a
-   784-element float32 vector normalised to `[0, 1]`.
-5. The classifier (`svc`, `rf`, or `cnn`) predicts the letter label.
+4. *(optional, `--segment`)* The background around the hand is masked out and
+   replaced with a flat colour, so the crop looks like the plain-backdrop
+   training images.
+5. The crop is converted to **grayscale**.
+6. *(optional, `--preprocess`)* Contrast/lighting normalisation and denoising
+   (CLAHE, histogram equalisation, auto-gamma, Gaussian/median filter).
+7. The image is resized to **28×28** and flattened to a 784-element float32
+   vector normalised to `[0, 1]`.
+8. The classifier (`svc`, `rf`, or `cnn`) predicts the letter label.
+9. *(optional, `--debug`)* The window also shows the segmentation mask and,
+   for the CNN, a Grad-CAM heatmap of the pixels that drove the prediction.
 
 Because the model operates on raw pixels after normalisation, frame quality
 (lighting, hand position, contrast) directly affects prediction reliability.
@@ -142,6 +157,7 @@ uv run python main.py <mode> [options]
 |---|---|
 | `train` | Fit a classifier and save the artifact |
 | `eval` | Evaluate a saved model on the test split |
+| `bench` | Accuracy on the test split under synthetic brightness / contrast / noise / blur degradation |
 | `infer` | Run inference from CSV row or live webcam |
 
 ### Arguments
@@ -154,8 +170,16 @@ uv run python main.py <mode> [options]
 | `--source` | `csv` `camera` | `csv` | infer | Inference input source |
 | `--row` | int | `0` | infer csv | Row index in dataset CSV |
 | `--camera` | int | `0` | infer camera | OpenCV camera device index |
+| `--preprocess` | comma list of `clahe` `equalize` `gamma` `gaussian` `median` | stored with model | train, eval, bench, infer | Preprocessing steps applied to the grayscale hand image |
+| `--segment` | `none` `ycrcb` `hsv` `otsu` `hull` `hull+ycrcb` | `none` | infer camera | Hand/background segmentation method |
+| `-d`, `--debug` | flag | off | infer | Camera: show mask + Grad-CAM panels. CSV: save Grad-CAM PNG to `artifacts/debug/` and print top-3 classes |
 
 Notes:
+- `train --preprocess …` saves the steps to `<model>.preprocess.json`; `eval`,
+  `bench` and `infer` reuse them automatically so training and inference see
+  the same images. Pass `--preprocess ''` to force no preprocessing.
+- Grad-CAM works only for the CNN (`.keras` model); with SVC/RF `--debug`
+  shows just the mask panel and prints a notice.
 - `--classifier cnn` requires a `--model` path ending in `.keras`.
 - `--source`, `--row`, `--camera` are ignored in `train` mode.
 - `--source`, `--row`, `--camera`, `--classifier` are ignored in `eval` mode.
@@ -204,6 +228,34 @@ uv run python main.py infer --source camera --camera 0 --model artifacts/svc_mod
 - Opens a webcam window with the hand bounding box overlay.
 - Shows the 28×28 model-input thumbnail in the corner.
 - Press `q` to quit.
+
+### Preprocessing, segmentation and Grad-CAM
+
+```bash
+# Train a CNN on CLAHE-normalised images (steps saved next to the model)
+uv run python main.py train --classifier cnn --model artifacts/cnn_clahe.keras \
+    --preprocess clahe
+
+# Live webcam: remove background, CLAHE is reused from the model,
+# extra debug panels with the mask and Grad-CAM heatmap
+uv run python main.py infer --source camera --model artifacts/cnn_clahe.keras \
+    --segment hull+ycrcb --debug
+
+# Grad-CAM for one CSV row -> artifacts/debug/row_42_gradcam.png
+uv run python main.py infer --source csv --row 42 -d \
+    --dataset data/raw/sign_mnist_test.csv --model artifacts/cnn_clahe.keras
+```
+
+### Robustness benchmark
+
+```bash
+# Compare a plain model with a CLAHE model under degraded images
+uv run python main.py bench --model artifacts/cnn_model.keras
+uv run python main.py bench --model artifacts/cnn_clahe.keras
+```
+
+Prints an accuracy table (perturbation × strength 0 / 0.25 / 0.5 / 0.75) and
+saves it to `artifacts/bench_<model>.csv` for plotting.
 
 ---
 
@@ -260,7 +312,13 @@ src/
   inference/
     camera.py                  webcam capture + MediaPipe + 28×28 crop
     csv_source.py              offline feature source from CSV row
+    overlay.py                 OpenCV drawing: bbox, thumbnail/debug panels
     predict.py                 load_model · predict_sign
+  vision/
+    preprocess.py              CLAHE · equalize · gamma · denoise · perturbations
+    segment.py                 skin colour · Otsu · landmark hull · morphology
+    gradcam.py                 Grad-CAM heatmap for the CNN
+    bench.py                   robustness benchmark
 tests/                         pytest suite mirroring src/
 data/                          Sign Language MNIST CSVs (gitignored)
 artifacts/                     trained model files (gitignored)
