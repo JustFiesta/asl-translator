@@ -6,6 +6,7 @@ from pathlib import Path
 DATA_PATH = Path("data/raw/sign_mnist_train.csv")
 MODEL_PATH = Path("artifacts/svc_model.pkl")
 BENCH_CSV = Path("artifacts/bench.csv")
+SEGMENT_METHODS = ["none", "ycrcb", "hsv", "otsu", "hull", "hull+ycrcb"]
 
 
 def _resolve_steps(model: Path, preprocess: str | None) -> list[str]:
@@ -88,6 +89,7 @@ def _infer_camera(
     model: Path,
     camera_index: int,
     preprocess: str | None,
+    segmentation: str,
 ) -> None:
     import cv2
 
@@ -97,8 +99,13 @@ def _infer_camera(
 
     clf = load_model(model)
     steps = _resolve_steps(model, preprocess)
-    source = CameraSource(camera_index=camera_index, preprocess=steps)
-    print(f"Live camera inference (preprocess: {steps or 'none'}) — press Q to quit.")
+    source = CameraSource(
+        camera_index=camera_index, preprocess=steps, segmentation=segmentation
+    )
+    print(
+        f"Live camera inference (preprocess: {steps or 'none'}, "
+        f"segment: {segmentation}) — press Q to quit."
+    )
 
     try:
         while True:
@@ -185,6 +192,13 @@ def main() -> None:
         "stored next to the model and reused automatically by eval/bench/infer; "
         "pass '' to force none.",
     )
+    parser.add_argument(
+        "--segment",
+        choices=SEGMENT_METHODS,
+        default="none",
+        help="Hand/background segmentation for 'infer --source camera' "
+        "(default: none).",
+    )
     args = parser.parse_args()
 
     if args.mode == "train":
@@ -195,7 +209,7 @@ def main() -> None:
         _bench(args.dataset, args.model, args.preprocess)
     elif args.mode == "infer":
         if args.source == "camera":
-            _infer_camera(args.model, args.camera, args.preprocess)
+            _infer_camera(args.model, args.camera, args.preprocess, args.segment)
         else:
             _infer_csv(args.dataset, args.model, args.row, args.preprocess)
 
