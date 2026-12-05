@@ -76,6 +76,17 @@ def low_contrast_image() -> np.ndarray:
 
 
 @pytest.fixture
+def skin_scene() -> tuple[np.ndarray, np.ndarray]:
+    """BGR 64×64 image: a skin-toned disc on a blue background, plus true mask."""
+    img = np.zeros((64, 64, 3), dtype=np.uint8)
+    img[:] = (200, 80, 30)
+    yy, xx = np.mgrid[:64, :64]
+    disc = (yy - 32) ** 2 + (xx - 32) ** 2 <= 18**2
+    img[disc] = (120, 150, 210)
+    return img, disc.astype(np.uint8) * 255
+
+
+@pytest.fixture
 def trained_clf(sample_X_y: tuple[np.ndarray, np.ndarray]) -> SVC:
     """Tiny SVC fitted on synthetic data — fast, no disk I/O."""
     X, y = sample_X_y
