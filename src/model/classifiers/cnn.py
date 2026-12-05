@@ -20,6 +20,16 @@ class CnnPredictor:
         self._model = model
         self._labels = labels
 
+    @property
+    def keras_model(self) -> object:
+        """Underlying Keras model, exposed for explainability (Grad-CAM)."""
+        return self._model
+
+    @property
+    def labels(self) -> list[str]:
+        """Class labels in the order of the model's output units."""
+        return list(self._labels)
+
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Predict class labels for flattened 28x28 grayscale vectors.
 
