@@ -69,6 +69,13 @@ def mock_feature_source() -> _MockFeatureSource:
 
 
 @pytest.fixture
+def low_contrast_image() -> np.ndarray:
+    """28×28 uint8 gradient squeezed into the narrow range [100, 140]."""
+    ramp = np.linspace(100, 140, 28, dtype=np.float32)
+    return np.tile(ramp, (28, 1)).round().astype(np.uint8)
+
+
+@pytest.fixture
 def trained_clf(sample_X_y: tuple[np.ndarray, np.ndarray]) -> SVC:
     """Tiny SVC fitted on synthetic data — fast, no disk I/O."""
     X, y = sample_X_y
