@@ -5,6 +5,7 @@ from pathlib import Path
 
 DATA_PATH = Path("data/raw/sign_mnist_train.csv")
 MODEL_PATH = Path("artifacts/svc_model.pkl")
+DEBUG_DIR = Path("artifacts/debug")
 BENCH_CSV = Path("artifacts/bench.csv")
 SEGMENT_METHODS = ["none", "ycrcb", "hsv", "otsu", "hull", "hull+ycrcb"]
 
@@ -69,7 +70,9 @@ def _bench(dataset: Path, model: Path, preprocess: str | None) -> None:
     print(f"Saved {out}")
 
 
-def _infer_csv(dataset: Path, model: Path, row: int, preprocess: str | None) -> None:
+def _infer_csv(
+    dataset: Path, model: Path, row: int, preprocess: str | None, debug: bool
+) -> None:
     from src.inference.csv_source import CsvRowSource
     from src.inference.predict import load_model
     from src.vision.preprocess import apply_to_vectors, build_pipeline
@@ -84,24 +87,50 @@ def _infer_csv(dataset: Path, model: Path, row: int, preprocess: str | None) -> 
     source.release()
     print(f"Row {row} — true: {source.label!r}  predicted: {label!r}")
 
+    if debug:
+        _debug_csv(clf, vector, row)
+
+
+def _debug_csv(clf, vector, row: int) -> None:
+    import cv2
+    import numpy as np
+
+    from src.vision.gradcam import explain, overlay_heatmap, supports_gradcam
+
+    if not supports_gradcam(clf):
+        print("Grad-CAM only for CNN (.keras) models — skipped.")
+        return
+    heatmap, top = explain(clf, vector)
+    print("Top-3: " + ", ".join(f"{lbl} {p:.2%}" for lbl, p in top))
+    gray = (vector.reshape(28, 28) * 255).astype(np.uint8)
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    out = DEBUG_DIR / f"row_{row}_gradcam.png"
+    cv2.imwrite(str(out), overlay_heatmap(gray, heatmap, size=280))
+    print(f"Grad-CAM saved to {out}")
+
 
 def _infer_camera(
     model: Path,
     camera_index: int,
     preprocess: str | None,
     segmentation: str,
+    debug: bool,
 ) -> None:
     import cv2
 
     from src.inference.camera import CameraSource
     from src.inference.overlay import draw_hand_overlay, draw_panels
     from src.inference.predict import load_model, predict_sign
+    from src.vision.gradcam import explain, overlay_heatmap, supports_gradcam
 
     clf = load_model(model)
     steps = _resolve_steps(model, preprocess)
     source = CameraSource(
         camera_index=camera_index, preprocess=steps, segmentation=segmentation
     )
+    show_cam = debug and supports_gradcam(clf)
+    if debug and not show_cam:
+        print("Grad-CAM only for CNN (.keras) models — panel disabled.")
     print(
         f"Live camera inference (preprocess: {steps or 'none'}, "
         f"segment: {segmentation}) — press Q to quit."
@@ -116,6 +145,14 @@ def _infer_camera(
 
             crop = source.last_crop
             panels = [("model input", crop)]
+            if debug:
+                panels.append(("mask", source.last_mask))
+            if show_cam:
+                cam = None
+                if crop is not None:
+                    heatmap, _ = explain(clf, crop.ravel() / 255.0)
+                    cam = overlay_heatmap(crop, heatmap)
+                panels.append(("grad-cam", cam))
 
             draw_hand_overlay(frame, source.last_bbox)
             draw_panels(frame, panels, footer=f"-> {label}")
@@ -199,6 +236,14 @@ def main() -> None:
         help="Hand/background segmentation for 'infer --source camera' "
         "(default: none).",
     )
+    parser.add_argument(
+        "-d",
+        "--debug",
+        action="store_true",
+        help="Show debug views: segmentation mask and Grad-CAM heatmap (CNN "
+        "only) in the camera window; for CSV rows, save a Grad-CAM PNG to "
+        f"{DEBUG_DIR} and print top-3 classes.",
+    )
     args = parser.parse_args()
 
     if args.mode == "train":
@@ -209,9 +254,11 @@ def main() -> None:
         _bench(args.dataset, args.model, args.preprocess)
     elif args.mode == "infer":
         if args.source == "camera":
-            _infer_camera(args.model, args.camera, args.preprocess, args.segment)
+            _infer_camera(
+                args.model, args.camera, args.preprocess, args.segment, args.debug
+            )
         else:
-            _infer_csv(args.dataset, args.model, args.row, args.preprocess)
+            _infer_csv(args.dataset, args.model, args.row, args.preprocess, args.debug)
 
 
 if __name__ == "__main__":
