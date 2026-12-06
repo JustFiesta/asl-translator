@@ -98,6 +98,66 @@ def test_apply_mask_rejects_shape_mismatch() -> None:
         apply_mask(np.zeros((4, 4), np.uint8), np.zeros((5, 5), np.uint8))
 
 
+def _hand_image(hand_value: int) -> tuple[np.ndarray, np.ndarray]:
+    gray = np.full((40, 40), hand_value, dtype=np.uint8)
+    mask = np.zeros_like(gray)
+    mask[10:30, 10:30] = 255
+    gray[mask == 0] = 128  # clutter the contrast fill must replace
+    return gray, mask
+
+
+@pytest.mark.parametrize("hand_value", [60, 200])
+def test_contrast_fill_separates_hand_from_background(hand_value) -> None:
+    gray, mask = _hand_image(hand_value)
+
+    out = apply_mask(gray, mask)
+
+    gap = abs(float(out[mask > 0].mean()) - float(out[mask == 0].mean()))
+    assert gap > 60
+
+
+def test_mean_fill_hides_the_silhouette() -> None:
+    gray, mask = _hand_image(200)
+
+    out = apply_mask(gray, mask, fill="mean")
+
+    assert out.std() == 0
+
+
+def test_apply_mask_rejects_unknown_fill() -> None:
+    gray, mask = _hand_image(200)
+
+    with pytest.raises(ValueError, match="fill"):
+        apply_mask(gray, mask, fill="blue")
+
+
+def test_feather_softens_the_edge() -> None:
+    gray, mask = _hand_image(200)
+
+    hard = apply_mask(gray, mask)
+    soft = apply_mask(gray, mask, feather=5)
+
+    assert len(np.unique(soft)) > len(np.unique(hard))
+    assert soft[20, 20] == 200
+    assert soft[0, 0] == hard[0, 0]
+
+
+def test_apply_mask_rejects_even_feather() -> None:
+    gray, mask = _hand_image(200)
+
+    with pytest.raises(ValueError, match="feather"):
+        apply_mask(gray, mask, feather=4)
+
+
+def test_segmented_skin_disc_contrasts_with_background(skin_scene) -> None:
+    img, truth = skin_scene
+
+    gray, _ = segment(img, "ycrcb")
+
+    gap = abs(float(gray[truth > 0].mean()) - float(gray[truth == 0].mean()))
+    assert gap > 60
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_segment_every_method_returns_gray_and_mask(method, skin_scene) -> None:
     img, _ = skin_scene

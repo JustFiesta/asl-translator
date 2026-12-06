@@ -144,35 +144,75 @@ def refine_mask(mask: np.ndarray, ksize: int = 5) -> np.ndarray:
     return np.where(labels == largest, 255, 0).astype(np.uint8)
 
 
-def apply_mask(gray: np.ndarray, mask: np.ndarray, fill: str = "mean") -> np.ndarray:
+FILLS = ("contrast", "mean", "black", "white")
+
+# Brightness gap between hand and flat background for ``fill="contrast"``.
+_CONTRAST_GAP = 90
+# Hands at least this bright get a darker background, darker hands a lighter one.
+_BRIGHT_HAND = 110
+
+
+def _fill_value(gray: np.ndarray, hand: np.ndarray, fill: str) -> int:
+    hand_mean = float(gray[hand].mean()) if hand.any() else float(gray.mean())
+    if fill == "contrast":
+        if hand_mean >= _BRIGHT_HAND:
+            return int(max(0.0, hand_mean - _CONTRAST_GAP))
+        return int(min(255.0, hand_mean + _CONTRAST_GAP))
+    if fill == "mean":
+        return int(hand_mean)
+    if fill == "black":
+        return 0
+    if fill == "white":
+        return 255
+    raise ValueError(f"Unknown fill '{fill}'. Choose from {FILLS}.")
+
+
+def apply_mask(
+    gray: np.ndarray,
+    mask: np.ndarray,
+    fill: str = "contrast",
+    feather: int = 0,
+) -> np.ndarray:
     """Replace background pixels with a flat value.
+
+    The default ``"contrast"`` fill keeps a clear brightness step between the
+    hand and the background: the silhouette is the strongest cue left after
+    shrinking to 28×28, and Sign Language MNIST backgrounds always differ in
+    tone from the hand.  A background matching the hand's own brightness
+    would erase that outline.
 
     Args:
         gray: Grayscale ``uint8`` image.
         mask: Binary mask of the same shape; non-zero marks the hand.
-        fill: ``"mean"`` fills with the mean hand brightness (keeps the
-            overall histogram close to the dataset), or ``"black"`` / ``"white"``.
+        fill: ``"contrast"`` (hand mean shifted by a fixed gap, darker for
+            bright hands and lighter for dark ones), ``"mean"`` (hand mean),
+            ``"black"`` or ``"white"``.
+        feather: Odd Gaussian kernel size used to soften the mask edge;
+            ``0`` keeps a hard edge.
 
     Returns:
         Masked ``uint8`` image.
 
     Raises:
-        ValueError: On shape mismatch or unknown ``fill``.
+        ValueError: On shape mismatch, unknown ``fill`` or an even ``feather``.
     """
     if gray.shape != mask.shape:
         raise ValueError(f"Shape mismatch: image {gray.shape} vs mask {mask.shape}.")
+    if feather < 0 or (feather and feather % 2 == 0):
+        raise ValueError(f"feather must be 0 or a positive odd number, got {feather}.")
     hand = mask > 0
-    if fill == "mean":
-        value = int(gray[hand].mean()) if hand.any() else int(gray.mean())
-    elif fill == "black":
-        value = 0
-    elif fill == "white":
-        value = 255
-    else:
-        raise ValueError(f"Unknown fill '{fill}'.")
-    out = np.full_like(gray, value)
-    out[hand] = gray[hand]
-    return out
+    value = _fill_value(gray, hand, fill)
+
+    if not feather:
+        out = np.full_like(gray, value)
+        out[hand] = gray[hand]
+        return out
+
+    # A soft alpha edge avoids a synthetic hard contour that the CNN would
+    # latch onto instead of the hand shape (seen as Grad-CAM hot spots).
+    alpha = cv2.GaussianBlur(hand.astype(np.float32), (feather, feather), 0)
+    blended = alpha * gray.astype(np.float32) + (1.0 - alpha) * value
+    return np.clip(blended, 0, 255).round().astype(np.uint8)
 
 
 def segment(
@@ -222,4 +262,5 @@ def segment(
         skin = refine_mask(cv2.bitwise_and(skin_mask_ycrcb(bgr), hull))
         mask = skin if skin.sum() > 0.2 * hull.sum() else hull
 
-    return apply_mask(gray, mask), mask
+    feather = max(3, int(min(shape) * 0.03) | 1)
+    return apply_mask(gray, mask, feather=feather), mask
