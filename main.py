@@ -119,6 +119,7 @@ def _infer_camera(
     import cv2
 
     from src.inference.camera import CameraSource
+    from src.inference.debug import format_top, save_snapshot
     from src.inference.overlay import draw_hand_overlay, draw_panels
     from src.inference.predict import load_model, predict_sign
     from src.vision.gradcam import explain, overlay_heatmap, supports_gradcam
@@ -133,7 +134,7 @@ def _infer_camera(
         print("Grad-CAM only for CNN (.keras) models — panel disabled.")
     print(
         f"Live camera inference (preprocess: {steps or 'none'}, "
-        f"segment: {segmentation}) — press Q to quit."
+        f"segment: {segmentation}) — press Q to quit, S to save a snapshot."
     )
 
     try:
@@ -142,15 +143,16 @@ def _infer_camera(
             frame = source.last_frame
             if frame is None:
                 break
+            raw_frame = frame.copy()
 
             crop = source.last_crop
             panels = [("model input", crop)]
             if debug:
                 panels.append(("mask", source.last_mask))
+            cam, top = None, []
             if show_cam:
-                cam = None
                 if crop is not None:
-                    heatmap, _ = explain(clf, crop.ravel() / 255.0)
+                    heatmap, top = explain(clf, crop.ravel() / 255.0)
                     cam = overlay_heatmap(crop, heatmap)
                 panels.append(("grad-cam", cam))
 
@@ -159,10 +161,34 @@ def _infer_camera(
             cv2.putText(
                 frame, label, (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 3
             )
+            if top:
+                cv2.putText(
+                    frame,
+                    format_top(top),
+                    (30, 90),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 0),
+                    2,
+                )
             cv2.imshow("PJM Translator — Q to quit", frame)
 
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
                 break
+            if key == ord("s"):
+                written = save_snapshot(
+                    DEBUG_DIR,
+                    {
+                        "frame": raw_frame,
+                        "window": frame,
+                        "model_input": crop,
+                        "mask": source.last_mask,
+                        "gradcam": cam,
+                    },
+                )
+                info = f" — {format_top(top)}" if top else ""
+                print(f"Saved {len(written)} files to {DEBUG_DIR}{info}")
     finally:
         source.release()
         cv2.destroyAllWindows()
@@ -242,7 +268,8 @@ def main() -> None:
         action="store_true",
         help="Show debug views: segmentation mask and Grad-CAM heatmap (CNN "
         "only) in the camera window; for CSV rows, save a Grad-CAM PNG to "
-        f"{DEBUG_DIR} and print top-3 classes.",
+        f"{DEBUG_DIR} and print top-3 classes. In the camera window, S saves "
+        "a snapshot of every view at any time.",
     )
     args = parser.parse_args()
 
