@@ -82,8 +82,9 @@ zmienność, zanim obraz trafi do modelu.
 
 **Dlaczego:** w danych treningowych tło jest jednolite. Na kamerze tło jest
 dowolne, a po zmniejszeniu do 28×28 jego krawędzie i plamy wyglądają dla modelu
-jak fragmenty dłoni. Usuwamy tło i zastępujemy je **jednolitym kolorem**
-(średnia jasność dłoni), żeby wejście przypominało dane treningowe.
+jak fragmenty dłoni. Usuwamy tło i zastępujemy je **jednolitym kolorem
+kontrastującym z dłonią**, żeby wejście przypominało dane treningowe: w MNIST
+tło jest jednolite, ale zawsze ma inny odcień niż dłoń, więc widać jej sylwetkę.
 
 **Metody** (`--segment`):
 
@@ -101,7 +102,19 @@ jak fragmenty dłoni. Usuwamy tło i zastępujemy je **jednolitym kolorem**
 3. **największa składowa spójna** (`connectedComponentsWithStats`): odrzuca inne
    obszary skóry, np. twarz w rogu kadru.
 
-`apply_mask` zastępuje tło jednolitą wartością.
+**Wypełnienie tła** — `apply_mask(fill="contrast", feather=...)`:
+- wartość tła = średnia jasność dłoni **− 90** dla jasnej dłoni (≥ 110) albo
+  **+ 90** dla ciemnej — między dłonią a tłem zawsze jest wyraźny skok jasności,
+  czyli kontur, z którego model rozpoznaje kształt;
+- **miękka krawędź**: maska rozmyta filtrem Gaussa służy jako współczynnik alfa
+  (`out = α·dłoń + (1−α)·tło`), więc na granicy nie powstaje sztuczna, ostra
+  linia, na której model mógłby się skupić.
+
+> **Lekcja z testów na kamerze.** Pierwsza wersja wypełniała tło *średnią
+> jasnością dłoni*. Maska była poprawna, ale dłoń zlewała się z tłem, znikała
+> sylwetka, a Grad-CAM świecił na krawędziach wycinka zamiast na palcach — CNN
+> mylił litery. Zmiana na tło kontrastowe naprawia przyczynę; to dobry przykład,
+> jak Grad-CAM pomógł znaleźć błąd w przetwarzaniu obrazu.
 
 **W kodzie:** `CameraSource` (`src/inference/camera.py`) przelicza punkty MediaPipe
 z układu klatki do układu wycinka (`lm.x * w - x1`) i wywołuje `segment()` w
@@ -134,7 +147,11 @@ prawdopodobieństwami; `supports_gradcam()` sprawdza, czy model to CNN
 **Użycie:**
 - `infer --source camera ... -d` → dodatkowe panele w oknie: *mask*, *grad-cam*;
 - `infer --source csv --row 42 ... -d` → `artifacts/debug/row_42_gradcam.png` +
-  top-3 w konsoli.
+  top-3 w konsoli;
+- w oknie kamery z `-d` i CNN pod literą widać top-3 z prawdopodobieństwami
+  (np. `W 34% | V 21% | K 9%` — niska pewność = model zgaduje);
+- klawisz **S** (zawsze, także bez `-d`) zapisuje do `artifacts/debug/` klatkę,
+  okno, *model input*, maskę i Grad-CAM — `src/inference/debug.py: save_snapshot`.
 
 ---
 
@@ -169,7 +186,8 @@ dokładności; przy `noise` pomaga `median`/`gaussian`.
 | `src/inference/camera.py` | `CameraSource(preprocess=..., segmentation=...)` — opcjonalne, domyślnie stare zachowanie; `_crop_to_feature` robi segmentację + preprocessing; nowa właściwość `last_mask` |
 | `src/model/classifiers/cnn.py` | właściwości `keras_model`, `labels` (dla Grad-CAM) |
 | `src/inference/overlay.py` | **nowy** — rysowanie przeniesione z `main.py` (`main.py` ma być cienki); `draw_panels` rysuje rząd miniatur |
-| `main.py` | tryb `bench`, flagi `--preprocess`, `--segment`, `-d/--debug` — tylko okablowanie |
+| `src/inference/debug.py` | **nowy** — zapis zrzutów diagnostycznych (klawisz S), formatowanie top-3 |
+| `main.py` | tryb `bench`, flagi `--preprocess`, `--segment`, `-d/--debug`, klawisz S — tylko okablowanie |
 | `tests/vision/` | testy dla każdego modułu (przypadek poprawny + błędny), syntetyczne obrazy w `tests/conftest.py` |
 
 Nowych zależności brak — wszystko na `opencv-python`, `numpy`, `tensorflow`.
@@ -197,8 +215,13 @@ Nowych zależności brak — wszystko na `opencv-python`, `numpy`, `tensorflow`.
 - **Po co zapisywać kroki preprocessingu przy modelu?** Model trenowany na
   obrazach po CLAHE, dostając surowe obrazy, widzi inny rozkład danych i traci
   dokładność — plik `.preprocess.json` to wyklucza.
-- **Dlaczego tło zastępujemy średnią jasnością dłoni, a nie czernią?** Czarne
-  tło zmieniłoby histogram całego obrazu względem danych treningowych; średnia
-  jest bliżej jednolitych, jasnych teł z MNIST.
+- **Dlaczego tło ma kontrastować z dłonią, a nie być np. jej średnią
+  jasnością?** W obrazie 28×28 najważniejsza jest sylwetka dłoni. Tło w tym
+  samym odcieniu co dłoń ją usuwa (sprawdziliśmy to na kamerze — model się
+  mylił, Grad-CAM patrzył na krawędzie). Stała przesunięta o ±90 od jasności
+  dłoni daje kontur jak w MNIST, a nie zależy od koloru oryginalnego tła.
+- **Po co rozmywać krawędź maski?** Ostra krawędź maski to sztuczny kontur,
+  którego nie ma w danych treningowych; rozmycie (alpha blending) daje
+  naturalne przejście jak na zdjęciu.
 - **Co znaczy czerwony obszar w Grad-CAM?** Piksele, których zwiększenie
   najbardziej podniosłoby wynik przewidzianej klasy w ostatniej warstwie splotowej.

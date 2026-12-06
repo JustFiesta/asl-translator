@@ -46,8 +46,9 @@ patterns against patterns seen during training.
 2. **MediaPipe Gesture Recognizer** detects the hand and returns landmarks.
 3. A bounding box is computed from the landmarks and the hand region is cropped.
 4. *(optional, `--segment`)* The background around the hand is masked out and
-   replaced with a flat colour, so the crop looks like the plain-backdrop
-   training images.
+   replaced with a flat tone that contrasts with the hand (soft mask edge), so
+   the crop looks like the plain-backdrop training images and the hand
+   silhouette stays visible.
 5. The crop is converted to **grayscale**.
 6. *(optional, `--preprocess`)* Contrast/lighting normalisation and denoising
    (CLAHE, histogram equalisation, auto-gamma, Gaussian/median filter).
@@ -172,7 +173,7 @@ uv run python main.py <mode> [options]
 | `--camera` | int | `0` | infer camera | OpenCV camera device index |
 | `--preprocess` | comma list of `clahe` `equalize` `gamma` `gaussian` `median` | stored with model | train, eval, bench, infer | Preprocessing steps applied to the grayscale hand image |
 | `--segment` | `none` `ycrcb` `hsv` `otsu` `hull` `hull+ycrcb` | `none` | infer camera | Hand/background segmentation method |
-| `-d`, `--debug` | flag | off | infer | Camera: show mask + Grad-CAM panels. CSV: save Grad-CAM PNG to `artifacts/debug/` and print top-3 classes |
+| `-d`, `--debug` | flag | off | infer | Camera: show mask + Grad-CAM panels and top-3 classes with probabilities. CSV: save Grad-CAM PNG to `artifacts/debug/` and print top-3 classes |
 
 Notes:
 - `train --preprocess …` saves the steps to `<model>.preprocess.json`; `eval`,
@@ -228,6 +229,8 @@ uv run python main.py infer --source camera --camera 0 --model artifacts/svc_mod
 - Opens a webcam window with the hand bounding box overlay.
 - Shows the 28×28 model-input thumbnail in the corner.
 - Press `q` to quit.
+- Press `s` to save a snapshot (raw frame, window, 28×28 model input, mask,
+  Grad-CAM) to `artifacts/debug/` — attach these when reporting a wrong letter.
 
 ### Preprocessing, segmentation and Grad-CAM
 
