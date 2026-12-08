@@ -7,7 +7,7 @@ DATA_PATH = Path("data/raw/sign_mnist_train.csv")
 MODEL_PATH = Path("artifacts/svc_model.pkl")
 
 
-def _train(dataset: Path, output: Path, classifier: str) -> None:
+def _train(dataset: Path, output: Path, classifier: str, augment: bool) -> None:
     from src.data.extract import build_feature_matrix
     from src.data.ingest import CsvDataset
     from src.data.split import stratified_split
@@ -17,7 +17,7 @@ def _train(dataset: Path, output: Path, classifier: str) -> None:
     X, y = build_feature_matrix(CsvDataset(dataset))
     X_train, _, _, y_train, _, _ = stratified_split(X, y)
     print(f"Training on {len(X_train)} samples…")
-    train_and_save(X_train, y_train, output, classifier)
+    train_and_save(X_train, y_train, output, classifier, augment=augment)
 
 
 def _eval(dataset: Path, model: Path) -> None:
@@ -120,14 +120,28 @@ def _draw_crop_preview(
                 cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1)
 
 
-def _infer_camera(model: Path, camera_index: int) -> None:
+def _infer_camera(model: Path, camera_index: int, vision: str | None) -> None:
     import cv2
 
     from src.inference.camera import CameraSource
     from src.inference.predict import load_model, predict_sign
+    from src.vision.pipeline import (
+        STEP_NAMES,
+        VisionPipeline,
+        describe_steps,
+        parse_steps,
+    )
 
+    # Parse steps before the slow model load so a typo fails immediately.
+    pipeline = VisionPipeline(steps=parse_steps(vision)) if vision else None
     clf = load_model(model)
-    source = CameraSource(camera_index=camera_index)
+    source = CameraSource(camera_index=camera_index, preprocessor=pipeline)
+    if pipeline is None:
+        vision_label = "vision: off"
+    else:
+        vision_label = f"vision: {describe_steps(pipeline.steps)}"
+        enabled = ", ".join(f"{s}={STEP_NAMES[s]}" for s in sorted(pipeline.steps))
+        print(f"Vision steps: {enabled}")
     print("Live camera inference — press Q to quit.")
 
     try:
@@ -144,7 +158,13 @@ def _infer_camera(model: Path, camera_index: int) -> None:
                 frame, label, (30, 60),
                 cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 255, 0), 3,
             )
+            cv2.putText(
+                frame, vision_label, (30, 95),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 220, 255), 2,
+            )
             cv2.imshow("PJM Translator — Q to quit", frame)
+            if pipeline is not None and source.last_mask is not None:
+                cv2.imshow("Vision mask", source.last_mask)
 
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
@@ -202,15 +222,32 @@ def main() -> None:
             "or 'cnn' (requires a .keras --model path)."
         ),
     )
+    parser.add_argument(
+        "--vision",
+        nargs="?",
+        const="all",
+        default=None,
+        metavar="STEPS",
+        help=(
+            "Camera inference: enable the vision pipeline. Optional step "
+            "selection, e.g. '1', '1-3', '1,3,5' (default when given: all). "
+            "Steps are listed in docs/vision-preprocessing.md."
+        ),
+    )
+    parser.add_argument(
+        "--augment",
+        action="store_true",
+        help="CNN training: apply photometric augmentation each epoch.",
+    )
     args = parser.parse_args()
 
     if args.mode == "train":
-        _train(args.dataset, args.model, args.classifier)
+        _train(args.dataset, args.model, args.classifier, args.augment)
     elif args.mode == "eval":
         _eval(args.dataset, args.model)
     elif args.mode == "infer":
         if args.source == "camera":
-            _infer_camera(args.model, args.camera)
+            _infer_camera(args.model, args.camera, args.vision)
         else:
             _infer_csv(args.dataset, args.model, args.row)
 

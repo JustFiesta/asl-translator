@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from src.vision.augment import augment_photometric
+
 _IMG_SIZE = 28
 
 try:  # pragma: no cover - optional dependency path
@@ -80,6 +82,8 @@ def train_and_save_cnn(
     labels_path: Path,
     epochs: int = 8,
     batch_size: int = 64,
+    augment: bool = False,
+    seed: int = 0,
 ) -> None:
     """Train a CNN on flattened 28x28 vectors and save artifacts.
 
@@ -90,6 +94,9 @@ def train_and_save_cnn(
         labels_path: Destination JSON path for class label mapping.
         epochs: Number of training epochs.
         batch_size: Training batch size.
+        augment: Draw a fresh photometric augmentation of the training set
+            for every epoch (simulates webcam lighting and noise).
+        seed: Seed for the augmentation random generator.
     """
     _check_tensorflow()
     assert tf is not None
@@ -100,7 +107,14 @@ def train_and_save_cnn(
     X_img = X_train.reshape(-1, _IMG_SIZE, _IMG_SIZE, 1).astype(np.float32)
 
     model = _build_cnn(num_classes=len(labels))
-    model.fit(X_img, y_ids, epochs=epochs, batch_size=batch_size, verbose=1)
+    if augment:
+        rng = np.random.default_rng(seed)
+        for epoch in range(epochs):
+            print(f"Epoch {epoch + 1}/{epochs} (augmented)")
+            X_aug = augment_photometric(X_train, rng).reshape(X_img.shape)
+            model.fit(X_aug, y_ids, epochs=1, batch_size=batch_size, verbose=1)
+    else:
+        model.fit(X_img, y_ids, epochs=epochs, batch_size=batch_size, verbose=1)
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
     model.save(model_path)

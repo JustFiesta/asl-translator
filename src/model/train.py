@@ -44,6 +44,7 @@ def train_and_save(
     y_train: np.ndarray,
     output_path: Path = DEFAULT_ARTIFACT,
     classifier: str = "svc",
+    augment: bool = False,
 ) -> None:
     """Train a classifier and persist it to disk.
 
@@ -52,6 +53,7 @@ def train_and_save(
         y_train: Label array of shape ``(n_samples,)``.
         output_path: Destination ``.pkl`` path for the serialised model.
         classifier: Classifier name — ``"svc"``, ``"rf"``, or ``"cnn"``.
+        augment: Apply photometric augmentation (CNN only).
 
     Raises:
         ValueError: If ``X_train`` and ``y_train`` have different lengths,
@@ -76,6 +78,7 @@ def train_and_save(
             y_train=y_train,
             model_path=output_path,
             labels_path=labels_path,
+            augment=augment,
         )
         print(f"Model saved to {output_path}")
         print(f"Labels saved to {labels_path}")
@@ -110,6 +113,11 @@ def _parse_args() -> argparse.Namespace:
         default="svc",
         help="Classifier to train (default: svc).",
     )
+    parser.add_argument(
+        "--augment",
+        action="store_true",
+        help="Apply photometric augmentation each epoch (CNN only).",
+    )
     return parser.parse_args()
 
 
@@ -123,4 +131,4 @@ if __name__ == "__main__":
     X, y = build_feature_matrix(CsvDataset(args.dataset))
     X_train, _, _, y_train, _, _ = stratified_split(X, y)
     print(f"Training on {len(X_train)} samples …")
-    train_and_save(X_train, y_train, args.output, args.classifier)
+    train_and_save(X_train, y_train, args.output, args.classifier, args.augment)

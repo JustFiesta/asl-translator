@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from src.vision.protocol import HandPreprocessor
+
 try:
     import cv2
     import mediapipe as mp
@@ -97,6 +99,31 @@ def _landmarks_to_bbox(
     return x1, y1, x2, y2
 
 
+def _landmarks_to_roi_px(
+    landmarks: list,
+    frame_w: int,
+    frame_h: int,
+    x0: int,
+    y0: int,
+) -> np.ndarray:
+    """Convert normalized landmarks to pixel coordinates relative to an ROI.
+
+    Args:
+        landmarks: List of NormalizedLandmark from MediaPipe.
+        frame_w: Frame width in pixels.
+        frame_h: Frame height in pixels.
+        x0: ROI left edge in frame pixels.
+        y0: ROI top edge in frame pixels.
+
+    Returns:
+        float32 array of shape ``(len(landmarks), 2)`` with ``(x, y)`` values.
+    """
+    return np.array(
+        [(lm.x * frame_w - x0, lm.y * frame_h - y0) for lm in landmarks],
+        dtype=np.float32,
+    ).reshape(-1, 2)
+
+
 def _crop_to_feature(
     frame: np.ndarray,
     bbox: tuple[int, int, int, int],
@@ -147,6 +174,9 @@ class CameraSource:
         camera_index: OpenCV camera device index (0 = default webcam).
         model_path: Path to the ``.task`` model file.  Downloaded automatically
             if it does not exist.
+        preprocessor: Optional ``HandPreprocessor`` (e.g. ``VisionPipeline``)
+            that removes the background before downscaling.  When ``None`` the
+            plain grayscale crop/resize is used.
 
     Raises:
         RuntimeError: If ``opencv-python`` or ``mediapipe`` are not installed,
@@ -157,8 +187,10 @@ class CameraSource:
         self,
         camera_index: int = 0,
         model_path: Path = _MODEL_PATH,
+        preprocessor: HandPreprocessor | None = None,
     ) -> None:
         _check_deps()
+        self._preprocessor = preprocessor
 
         self._cap = cv2.VideoCapture(camera_index)
         if not self._cap.isOpened():
@@ -180,6 +212,7 @@ class CameraSource:
         self._last_frame: np.ndarray | None = None
         self._last_bbox: tuple[int, int, int, int] | None = None
         self._last_crop: np.ndarray | None = None
+        self._last_mask: np.ndarray | None = None
         self._last_gesture_name: str | None = None
         self._last_gesture_score: float | None = None
 
@@ -197,6 +230,11 @@ class CameraSource:
     def last_crop(self) -> np.ndarray | None:
         """28×28 grayscale array fed to the classifier, or ``None`` when no hand detected."""
         return self._last_crop
+
+    @property
+    def last_mask(self) -> np.ndarray | None:
+        """Hand mask of the last ROI from the preprocessor, or ``None``."""
+        return self._last_mask
 
     @property
     def last_gesture_name(self) -> str | None:
@@ -240,19 +278,29 @@ class CameraSource:
             self._last_gesture_name = top_gesture.category_name
             self._last_gesture_score = float(top_gesture.score)
 
+        self._last_mask = None
         if not result.hand_landmarks:
             self._last_bbox = None
             self._last_crop = None
             return np.zeros(FEATURE_DIM, dtype=np.float32)
 
-        bbox = _landmarks_to_bbox(result.hand_landmarks[0], w, h)
+        landmarks = result.hand_landmarks[0]
+        bbox = _landmarks_to_bbox(landmarks, w, h)
         self._last_bbox = bbox
 
         if bbox is None:
             self._last_crop = None
             return np.zeros(FEATURE_DIM, dtype=np.float32)
 
-        feature_vec, raw_crop = _crop_to_feature(frame, bbox)
+        if self._preprocessor is None:
+            feature_vec, raw_crop = _crop_to_feature(frame, bbox)
+        else:
+            x1, y1, x2, y2 = bbox
+            roi_landmarks = _landmarks_to_roi_px(landmarks, w, h, x1, y1)
+            raw_crop, self._last_mask = self._preprocessor(
+                frame[y1:y2, x1:x2], roi_landmarks
+            )
+            feature_vec = raw_crop.flatten().astype(np.float32) / 255.0
         self._last_crop = raw_crop
         return feature_vec
 
