@@ -1,4 +1,4 @@
-# CONTEXT: pjm-translator
+# CONTEXT: asl-translator
 
 IMPORT: .ai/shared.md
 
@@ -15,7 +15,7 @@ ARCH: → see SHARED.ARCH
   current status:
     main.py                      → CLI with train/eval/infer modes (done)
     data/explore.py              → stub (single TODO comment)
-    data/raw/                    → 550-points.csv + PJM-points.csv present (gitignored)
+    data/raw/                    → 550-points.csv + ASL-points.csv present (gitignored)
     src/                         → package scaffold created
       src/data/protocol.py       → DatasetSource Protocol (done)
       src/data/ingest.py         → CsvDataset (done)

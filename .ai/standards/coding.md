@@ -43,7 +43,7 @@ Google-style on all public functions, classes, and modules.
 
 ```python
 def classify_sign(frames: np.ndarray, threshold: float = 0.5) -> str:
-    """Classifies a frame sequence as a PJM sign label.
+    """Classifies a frame sequence as a ASL sign label.
 
     Args:
         frames: Array of shape (T, H, W, C) containing video frames.

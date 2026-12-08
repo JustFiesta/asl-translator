@@ -1,7 +1,7 @@
 [project]
-name = "pjm-translator"
+name = "asl-translator"
 version = "0.1.0"
-description = "Real time translator from PJM to Polish native language"
+description = "Real time translator from ASL to Polish native language"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

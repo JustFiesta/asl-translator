@@ -1,4 +1,4 @@
-# SHARED CONTEXT: pjm-translator
+# SHARED CONTEXT: asl-translator
 
 LEGEND:
   RPA   = Research → Plan → Act workflow (.ai/workflows/research-plan-act.md)
@@ -10,10 +10,10 @@ LEGEND:
   PKG   = pyproject.toml + uv.lock
 
 PROJECT:
-  name:    pjm-translator
-  purpose: real-time PJM (Polish Sign Language) → Polish translation
+  name:    asl-translator
+  purpose: real-time ASL (Polish Sign Language) → Polish translation
   stage:   early scaffold — src/ and tests/ do not exist yet
-  dataset: https://www.kaggle.com/datasets/adamlaput/sign-language-pjm
+  dataset: https://www.kaggle.com/datasets/adamlaput/sign-language-asl
 
 STACK:
   language:  Python 3.14

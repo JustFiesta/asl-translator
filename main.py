@@ -154,7 +154,7 @@ def _infer_camera(model: Path, camera_index: int) -> None:
 
 
 def main() -> None:
-    """CLI entrypoint for pjm-translator."""
+    """CLI entrypoint for asl-translator."""
     parser = argparse.ArgumentParser(
         description="PJM sign-language classifier — train, evaluate, or infer."
     )

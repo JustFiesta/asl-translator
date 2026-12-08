@@ -1,9 +1,9 @@
 ---
-description: Core AI guidance for pjm-translator — references shared .ai/ instructions
+description: Core AI guidance for asl-translator — references shared .ai/ instructions
 alwaysApply: true
 ---
 
-# pjm-translator — AI Guidance
+# asl-translator — AI Guidance
 
 This project uses a shared instruction set in `.ai/`. **Before starting any task,
 read every file listed in the Required reading table that applies to the task type.**

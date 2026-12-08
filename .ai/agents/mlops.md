@@ -63,7 +63,7 @@ ALERT_CONDITIONS:
   - error_rate > 1% over 5 min → rollback
 
 [RETRAINING AUTOMATION]
-GOAL:   Keep model fresh as new PJM data arrives.
+GOAL:   Keep model fresh as new ASL data arrives.
 STEPS:
 1. Detect trigger: schedule (weekly) OR drift alert OR manual dispatch
 2. ⚠️ GATE: confirm dataset snapshot and hyperparams with user before training starts

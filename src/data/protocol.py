@@ -7,7 +7,7 @@ if TYPE_CHECKING:
 
 
 class DatasetSource(Protocol):
-    """Source of labelled training samples for the PJM classifier.
+    """Source of labelled training samples for the ASL classifier.
 
     Any object that implements ``iter_samples`` satisfies this protocol —
     no inheritance required.  Current implementation: ``CsvDataset``.

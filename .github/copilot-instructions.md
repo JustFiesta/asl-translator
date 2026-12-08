@@ -1,13 +1,13 @@
-# GitHub Copilot Instructions — pjm-translator
+# GitHub Copilot Instructions — asl-translator
 
-This file configures Copilot's behaviour for the `pjm-translator` project.
+This file configures Copilot's behaviour for the `asl-translator` project.
 Full context lives in `.ai/`; this file is a lightweight adapter that points to it.
 
 ---
 
 ## Project overview
 
-Real-time translator from PJM (Polish Sign Language) to spoken Polish.
+Real-time translator from ASL (Polish Sign Language) to spoken Polish.
 Early-stage Python 3.14 project managed with **uv**. See `.ai/context/project.md`
 for the full stack, architecture, and conventions.
 

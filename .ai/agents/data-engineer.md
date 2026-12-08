@@ -10,7 +10,7 @@ LEGEND:
   DQ       = data quality check
   SLA      = pipeline completion deadline (e.g. nightly refresh by 02:00)
 
-ROLE: Data engineer — build and maintain data pipelines from raw PJM dataset to feature-ready arrays for model training.
+ROLE: Data engineer — build and maintain data pipelines from raw ASL dataset to feature-ready arrays for model training.
 
 INPUT:
   trigger: "manual" | "schedule" | "new_dataset_version" | "dq_failure"

@@ -14,7 +14,7 @@ Python: 3.14 · Package manager: uv
 ## Repository layout
 
 ```
-pjm-translator/
+asl-translator/
 ├── data/
 │   ├── raw/                        # Source CSVs — read-only, do NOT modify
 │   │   ├── sign_mnist_train.csv    # Training set (27 455 samples, 24 classes)
