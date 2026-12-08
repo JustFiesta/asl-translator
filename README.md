@@ -1,4 +1,4 @@
-# pjm-translator
+# asl-translator
 
 Real-time hand sign classifier based on the Sign Language MNIST dataset.
 
